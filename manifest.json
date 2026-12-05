@@ -1,6 +1,6 @@
 {
-  "name": "CuBo CFO Dashboard",
-  "short_name": "CuBo CFO",
+  "name": "CuBo",
+  "short_name": "CuBo",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#090d16",
