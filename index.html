@@ -94,6 +94,7 @@
     let setupStep = null; // null | "create" | "confirm"
     let firstPin = "";
     let unlocked = false;
+    let bioInProgress = false;
 
     const subtitleEl = document.getElementById("subtitle");
     const errorEl = document.getElementById("errorMsg");
@@ -195,23 +196,24 @@
           localStorage.setItem(BIO_KEY, bufToB64(cred.rawId));
         }
       } catch (e) {
-        // Si el usuario cancela la huella, igual queda protegido con su PIN
+        // Si se cancela la huella durante el registro, queda protegido con el PIN
       }
     }
 
     async function triggerBiometric() {
-      if (setupStep) return;
+      if (setupStep || unlocked || bioInProgress) return;
       const savedId = localStorage.getItem(BIO_KEY);
       if (!window.PublicKeyCredential) {
         errorEl.textContent = "Huella no disponible en este navegador";
         return;
       }
-      if (!savedId) {
-        await registerBiometric();
-        if (localStorage.getItem(BIO_KEY)) unlockApp();
-        return;
-      }
+      bioInProgress = true;
       try {
+        if (!savedId) {
+          await registerBiometric();
+          if (localStorage.getItem(BIO_KEY)) unlockApp();
+          return;
+        }
         const challenge = crypto.getRandomValues(new Uint8Array(32));
         const assertion = await navigator.credentials.get({
           publicKey: {
@@ -224,6 +226,8 @@
         if (assertion) unlockApp();
       } catch (e) {
         errorEl.textContent = "Usa tu PIN o toca 👆 para intentar otra vez";
+      } finally {
+        bioInProgress = false;
       }
     }
 
@@ -243,12 +247,14 @@
       lockScreen.style.display = "flex";
     }
 
-    // Bloquea automáticamente al minimizar o cambiar de app
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) lockApp();
+      if (document.hidden) {
+        lockApp();
+      } else if (!unlocked && !setupStep && localStorage.getItem(BIO_KEY)) {
+        setTimeout(triggerBiometric, 300);
+      }
     });
 
-    // Inicialización al abrir CuBo
     (function init() {
       if (!localStorage.getItem(PIN_KEY)) {
         setupStep = "create";
