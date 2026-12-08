@@ -1,37 +1,263 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#090d16">
-  <meta name="mobile-web-app-capable" content="yes">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#161920" />
   <title>CuBo</title>
-  <link rel="manifest" href="manifest.json">
-  <link rel="icon" type="image/png" href="icon.png">
-  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" href="icon.png" />
+  <link rel="apple-touch-icon" href="icon.png" />
   <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background-color: #090d16;
+      width: 100%; height: 100%; overflow: hidden;
+      background: #161920; color: #F9F5EA;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
     }
-    iframe {
-      border: none;
-      width: 100%;
-      height: 100%;
-      display: block;
+    #appFrame {
+      display: none; width: 100%; height: 100%; border: none; background: #161920;
     }
+    #lockScreen {
+      position: fixed; inset: 0; z-index: 9999;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; background: #161920; text-align: center;
+    }
+    .logo {
+      width: 72px; height: 72px; border-radius: 18px; margin-bottom: 16px;
+      background: #fff; padding: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    h1 { font-size: 20px; font-weight: 600; margin-bottom: 6px; letter-spacing: 0.4px; }
+    #subtitle { font-size: 13px; color: #9CA3AF; margin-bottom: 24px; min-height: 18px; }
+    .dots { display: flex; gap: 14px; margin-bottom: 28px; }
+    .dot {
+      width: 14px; height: 14px; border-radius: 50%;
+      border: 2px solid #4B5563; transition: all 0.15s ease;
+    }
+    .dot.filled { background: #F9F5EA; border-color: #F9F5EA; }
+    .dot.error { background: #EF4444; border-color: #EF4444; }
+    .keypad {
+      display: grid; grid-template-columns: repeat(3, 72px); gap: 14px;
+    }
+    .key {
+      width: 72px; height: 72px; border-radius: 50%;
+      border: 1px solid #2A2F3D; background: #1E222D; color: #F9F5EA;
+      font-size: 24px; font-weight: 500; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      user-select: none;
+    }
+    .key:active { background: #2D3343; transform: scale(0.96); }
+    .key.action { font-size: 15px; background: transparent; border-color: transparent; color: #9CA3AF; }
+    .key.bio { font-size: 26px; background: #252B3B; border-color: #3B4256; }
+    #errorMsg { color: #F87171; font-size: 13px; margin-top: 16px; min-height: 18px; }
   </style>
 </head>
 <body>
-  <iframe src="https://script.google.com/macros/s/AKfycbwCTuKxSKrB4PVROYKoA5Trr_566QfljXJaMi88wb9oZBxf7eHbYmhFuiJ6UMq-shGV5g/exec" allow="clipboard-read; clipboard-write"></iframe>
+
+  <div id="lockScreen">
+    <img src="icon.png" alt="CuBo" class="logo" />
+    <h1>CuBo</h1>
+    <div id="subtitle">Desbloquea con tu huella o PIN</div>
+
+    <div class="dots" id="dots">
+      <div class="dot"></div><div class="dot"></div><div class="dot"></div><div class="dot"></div>
+    </div>
+
+    <div class="keypad">
+      <button class="key" onclick="press('1')">1</button>
+      <button class="key" onclick="press('2')">2</button>
+      <button class="key" onclick="press('3')">3</button>
+      <button class="key" onclick="press('4')">4</button>
+      <button class="key" onclick="press('5')">5</button>
+      <button class="key" onclick="press('6')">6</button>
+      <button class="key" onclick="press('7')">7</button>
+      <button class="key" onclick="press('8')">8</button>
+      <button class="key" onclick="press('9')">9</button>
+      <button class="key bio" id="bioBtn" onclick="triggerBiometric()" title="Huella">👆</button>
+      <button class="key" onclick="press('0')">0</button>
+      <button class="key action" onclick="backspace()">⌫</button>
+    </div>
+
+    <div id="errorMsg"></div>
+  </div>
+
+  <iframe id="appFrame" allow="clipboard-read; clipboard-write"></iframe>
+
   <script>
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js');
+    // 👇 PEGA TU URL DE GOOGLE APPS SCRIPT AQUÍ (sin borrar las comillas)
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwCTuKxSKrB4PVROYKoA5Trr_566QfljXJaMi88wb9oZBxf7eHbYmhFuiJ6UMq-shGV5g/exec";
+
+    const PIN_KEY = "cubo_pin_hash_v1";
+    const BIO_KEY = "cubo_webauthn_id_v1";
+    let input = "";
+    let setupStep = null; // null | "create" | "confirm"
+    let firstPin = "";
+    let unlocked = false;
+
+    const subtitleEl = document.getElementById("subtitle");
+    const errorEl = document.getElementById("errorMsg");
+    const dots = document.querySelectorAll(".dot");
+    const lockScreen = document.getElementById("lockScreen");
+    const appFrame = document.getElementById("appFrame");
+    const bioBtn = document.getElementById("bioBtn");
+
+    async function sha256(str) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
     }
+
+    function bufToB64(buf) {
+      return btoa(String.fromCharCode(...new Uint8Array(buf)));
+    }
+
+    function b64ToBuf(b64) {
+      return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    }
+
+    function renderDots(isError = false) {
+      dots.forEach((d, i) => {
+        d.classList.toggle("filled", i < input.length && !isError);
+        d.classList.toggle("error", isError);
+      });
+    }
+
+    function press(digit) {
+      if (input.length >= 4) return;
+      errorEl.textContent = "";
+      input += digit;
+      renderDots();
+      if (input.length === 4) setTimeout(handlePinComplete, 120);
+    }
+
+    function backspace() {
+      input = input.slice(0, -1);
+      renderDots();
+    }
+
+    async function handlePinComplete() {
+      if (setupStep === "create") {
+        firstPin = input;
+        input = "";
+        setupStep = "confirm";
+        subtitleEl.textContent = "Confirma tu PIN de 4 dígitos";
+        renderDots();
+        return;
+      }
+
+      if (setupStep === "confirm") {
+        if (input !== firstPin) {
+          errorEl.textContent = "Los PIN no coinciden. Intenta de nuevo.";
+          input = ""; firstPin = ""; setupStep = "create";
+          subtitleEl.textContent = "Crea un PIN de 4 dígitos (solo en este teléfono)";
+          renderDots(true);
+          setTimeout(() => renderDots(false), 400);
+          return;
+        }
+        localStorage.setItem(PIN_KEY, await sha256(input));
+        setupStep = null;
+        input = "";
+        renderDots();
+        await registerBiometric();
+        unlockApp();
+        return;
+      }
+
+      const savedHash = localStorage.getItem(PIN_KEY);
+      const enteredHash = await sha256(input);
+      if (enteredHash === savedHash) {
+        input = "";
+        renderDots();
+        unlockApp();
+      } else {
+        errorEl.textContent = "PIN incorrecto";
+        renderDots(true);
+        setTimeout(() => { input = ""; renderDots(false); }, 450);
+      }
+    }
+
+    async function registerBiometric() {
+      if (!window.PublicKeyCredential) return;
+      try {
+        const challenge = crypto.getRandomValues(new Uint8Array(32));
+        const userId = crypto.getRandomValues(new Uint8Array(16));
+        const cred = await navigator.credentials.create({
+          publicKey: {
+            challenge,
+            rp: { name: "CuBo" },
+            user: { id: userId, name: "cubo-user", displayName: "CuBo" },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+            authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+            timeout: 60000
+          }
+        });
+        if (cred && cred.rawId) {
+          localStorage.setItem(BIO_KEY, bufToB64(cred.rawId));
+        }
+      } catch (e) {
+        // Si el usuario cancela la huella, igual queda protegido con su PIN
+      }
+    }
+
+    async function triggerBiometric() {
+      if (setupStep) return;
+      const savedId = localStorage.getItem(BIO_KEY);
+      if (!window.PublicKeyCredential) {
+        errorEl.textContent = "Huella no disponible en este navegador";
+        return;
+      }
+      if (!savedId) {
+        await registerBiometric();
+        if (localStorage.getItem(BIO_KEY)) unlockApp();
+        return;
+      }
+      try {
+        const challenge = crypto.getRandomValues(new Uint8Array(32));
+        const assertion = await navigator.credentials.get({
+          publicKey: {
+            challenge,
+            allowCredentials: [{ type: "public-key", id: b64ToBuf(savedId) }],
+            userVerification: "required",
+            timeout: 60000
+          }
+        });
+        if (assertion) unlockApp();
+      } catch (e) {
+        errorEl.textContent = "Usa tu PIN o toca 👆 para intentar otra vez";
+      }
+    }
+
+    function unlockApp() {
+      unlocked = true;
+      lockScreen.style.display = "none";
+      if (!appFrame.src) appFrame.src = APPS_SCRIPT_URL;
+      appFrame.style.display = "block";
+    }
+
+    function lockApp() {
+      if (!unlocked) return;
+      unlocked = false;
+      input = "";
+      renderDots();
+      errorEl.textContent = "";
+      lockScreen.style.display = "flex";
+    }
+
+    // Bloquea automáticamente al minimizar o cambiar de app
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) lockApp();
+    });
+
+    // Inicialización al abrir CuBo
+    (function init() {
+      if (!localStorage.getItem(PIN_KEY)) {
+        setupStep = "create";
+        subtitleEl.textContent = "Crea un PIN de 4 dígitos (solo en este teléfono)";
+        bioBtn.style.visibility = "hidden";
+      } else if (localStorage.getItem(BIO_KEY)) {
+        setTimeout(triggerBiometric, 350);
+      }
+    })();
   </script>
 </body>
 </html>
